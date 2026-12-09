@@ -1,3 +1,4 @@
+import { useDraggable } from "@dnd-kit/core";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -124,6 +125,8 @@ export function draftTerminalLabel(
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
+  dragKey?: string;
+  navigationParent?: string | undefined;
   composer: ComposerThreadDraftState | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
@@ -141,6 +144,10 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   ) => void;
 }) {
   const { draftId, onContextMenu, onDiscard, onNavigate } = props;
+  const { setNodeRef, listeners } = useDraggable({
+    id: props.dragKey ?? `draft:${draftId}`,
+    disabled: !props.dragKey,
+  });
   const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
   const resolve = useMessages();
@@ -210,11 +217,12 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     onDiscard(draftId);
   };
   return (
-    <li className="list-none py-0.5">
+    <li ref={setNodeRef} {...listeners} className="list-none py-0.5">
       <div
         role="button"
         tabIndex={0}
         data-sidebar-row={`draft:${draftId}`}
+        data-sidebar-parent={props.navigationParent}
         aria-label={accessibility.label}
         aria-current={accessibility.current}
         data-testid="sidebar-draft-row"
@@ -335,6 +343,8 @@ export function useSidebarDrafts(
 }
 
 export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
+  dragKey?: string;
+  navigationParent?: string | undefined;
   draftIds: readonly DraftId[];
   routeDraftComposer: ComposerThreadDraftState | null;
   terminalLabels: ReadonlyMap<string, string>;
@@ -378,6 +388,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
         return (
           <SidebarDraftRow
             key={draftId}
+            {...(props.dragKey ? { dragKey: props.dragKey } : {})}
+            navigationParent={props.navigationParent}
             draftId={draftId}
             composer={composer}
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}

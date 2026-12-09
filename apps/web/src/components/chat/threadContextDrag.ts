@@ -40,6 +40,7 @@ export interface ThreadContextDragGhost {
   readonly y: number;
   readonly title: string;
   readonly count: number;
+  readonly threadKey?: string;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -74,7 +75,7 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
-  label: { title: string; count: number },
+  label: { title: string; count: number; threadKey?: string },
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -96,6 +97,15 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   const target = findDropTarget(point);
+  if (!target && threads.length === 1) {
+    const grid = document.elementFromPoint(point.x, point.y)?.closest("[data-conversation-grid]");
+    if (grid) {
+      grid.dispatchEvent(
+        new CustomEvent("conversation-grid-drop", { detail: { point, thread: threads[0] } }),
+      );
+      return true;
+    }
+  }
   if (!target || threads.length === 0) return false;
   target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
   return true;

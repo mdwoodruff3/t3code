@@ -1,9 +1,21 @@
+import { ConversationGroupHeading } from "./sidebar/ConversationGroupHeading";
+import { gridMenuPlacements, gridPlacementIcon, insertGridPane } from "./chat/gridMenuPlacements";
+import {
+  withoutMembers,
+  useConversationGroups,
+  type ConversationPane,
+} from "./chat/conversationGroups";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ContextMenuItem,
+  type LocalApi,
+} from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -1117,6 +1129,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
+  const detachTarget = useRef<HTMLLIElement | null>(null);
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -1454,6 +1467,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
 
+  const conversationGroups = useConversationGroups((state) => state.groups);
+  const gridParentByKey = new Map(
+    conversationGroups.flatMap((group) =>
+      group.groups.flat().map((pane) => [scopedThreadKey(pane), `grid:${group.id}`] as const),
+    ),
+  );
+  const groupedKeys = new Set(gridParentByKey.keys());
+  const outsideGrid = (thread: EnvironmentThreadShell) => !groupedKeys.has(threadShellKey(thread));
   const setThreadGroups = useSetThreadGroups();
   const logicalProjectKeys = new Map(
     projectGroups.flatMap((project) =>
@@ -1465,11 +1486,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
-        ["pinned", pinnedThreads],
-        ["active", projectFolders === null ? activeThreads : []],
-        ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-        ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
-        ["settled", settledShelfExpanded ? renderedSettledThreads : []],
+        ["pinned", pinnedThreads.filter(outsideGrid)],
+        ["active", projectFolders === null ? activeThreads.filter(outsideGrid) : []],
+        ["working", workingShelfExpanded ? visibleWorkingThreads.filter(outsideGrid) : []],
+        ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads.filter(outsideGrid) : []],
+        ["settled", settledShelfExpanded ? renderedSettledThreads.filter(outsideGrid) : []],
       ],
       routeKey: routeRowThreadKey,
       threadKeys: allOrderedThreadKeys,
@@ -1601,7 +1622,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const gridRowsOf = (group: (typeof conversationGroups)[number]) =>
+    group.groups.flat().flatMap((pane) => {
+      if (pane.draftId && draftIdByRowKey.has(`draft:${pane.draftId}`))
+        return [`draft:${pane.draftId}`];
+      const key = scopedThreadKey(pane);
+      return sectionByThreadKey.has(key) ? [key] : [];
+    });
+  const groupedRowKeys = new Set(conversationGroups.flatMap(gridRowsOf));
+  const gridRowKeys = conversationGroups.filter((g) => !g.collapsed).flatMap(gridRowsOf);
+  const orderedRowKeys = isSearchingThreads
+    ? orderedThreadKeys
+    : [
+        ...[...draftIdByRowKey.keys()].filter((key) => !groupedRowKeys.has(key)),
+        ...gridRowKeys,
+        ...orderedThreadKeys.filter((key) => !groupedRowKeys.has(key)),
+      ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -1954,6 +1990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
   const isContextDrag =
     projectFolders !== null ||
+    groupedKeys.has(dragState?.activeKey ?? "") ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
@@ -2038,10 +2075,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(point, { title, count: threads.length, threadKey: dragKey });
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const key = contextDragKeyRef.current;
+    const hit = document.elementFromPoint(point.x, point.y);
+    const standaloneArea =
+      hit && threadListRef.current?.contains(hit) && !hit.closest("[data-conversation-group]");
+    const rect = detachTarget.current?.getBoundingClientRect();
+    if (
+      key &&
+      (standaloneArea ||
+        (rect &&
+          point.x >= rect.left &&
+          point.x <= rect.right &&
+          point.y >= rect.top &&
+          point.y <= rect.bottom))
+    ) {
+      const state = useConversationGroups.getState();
+      const group = state.groups.find((g) =>
+        g.groups.flat().some((p) => scopedThreadKey(p) === key),
+      );
+      const ref = parseScopedThreadKey(key);
+      if (group && ref) {
+        state.save(group.id, withoutMembers(group, new Set([key])));
+        const pane = group.groups.flat().find((p) => scopedThreadKey(p) === key);
+        const draft =
+          pane?.draftId && useComposerDraftStore.getState().getDraftSession(pane.draftId);
+        if (pane?.draftId && draft && !draft.promotedTo) navigateToDraft(pane.draftId);
+        else void navigateToThread(ref);
+        return true;
+      }
+    }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
@@ -2187,7 +2253,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
     const activeSection =
-      sectionByThreadKey.get(activeKey) ?? groupOutlines.get(activeKey)?.section;
+      sectionByThreadKey.get(activeKey) ??
+      groupOutlines.get(activeKey)?.section ??
+      (groupedKeys.has(activeKey) ? "active" : undefined);
     if (activeSection === undefined) return;
     listMotionRef.current?.suspend();
     const list = threadListRef.current;
@@ -2330,11 +2398,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (
       dragState !== null &&
+      !groupedKeys.has(dragState.activeKey) &&
       !sidebarListItems.some((item) => item.kind !== "marker" && item.key === dragState.activeKey)
     ) {
       cancelThreadDrag();
     }
-  }, [cancelThreadDrag, dragState, sidebarListItems]);
+  }, [cancelThreadDrag, dragState, sidebarListItems, groupedKeys]);
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
@@ -2496,7 +2565,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activationY: dragActivationY ?? null,
         });
   const handleThreadDragEnd = (event: DragEndEvent) => {
-    if (projectFolders !== null) return;
+    if (projectFolders !== null || groupedKeys.has(String(event.active.id))) return;
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
@@ -2799,9 +2868,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         selectedThreads[0]!.environmentId,
       );
       const groups = joinableGroups(selectedThreads);
+      const canCreateGrid =
+        count >= 2 &&
+        count <= 4 &&
+        !useConversationGroups
+          .getState()
+          .groups.some((g) => g.groups.flat().some((p) => threadKeys.includes(scopedThreadKey(p))));
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
+            ...(canCreateGrid
+              ? [{ id: "open-selection-grid" as const, label: gt`Open selected threads in a grid` }]
+              : []),
             ...(groups
               ? buildGroupMenuItems({
                   grouped: selectedThreads.some((thread) => thread.group),
@@ -2870,6 +2948,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (clicked.value === "open-selection-grid" && canCreateGrid) {
+        const panes = selectedThreads.map((t) => scopeThreadRef(t.environmentId, t.id));
+        if (
+          useConversationGroups
+            .getState()
+            .groups.some((g) =>
+              g.groups.flat().some((p) => threadKeys.includes(scopedThreadKey(p))),
+            )
+        )
+          return;
+        useConversationGroups.getState().save(undefined, {
+          columns: true,
+          groups: [panes.filter((_, i) => i % 2 === 0), panes.filter((_, i) => i % 2 === 1)],
+        });
+        void navigateToThread(panes[0]!);
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads
@@ -3012,6 +3107,78 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  async function showThreadGridActions<T extends string>(
+    api: LocalApi,
+    pane: ConversationPane,
+    items: readonly ContextMenuItem<T>[],
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ): Promise<T | null> {
+    const key = scopedThreadKey(pane);
+    const group = useConversationGroups
+      .getState()
+      .groups.find((g) => g.groups.flat().some((p) => scopedThreadKey(p) === key));
+    if (!group) {
+      if (!routeThreadRef || key === routeThreadKey)
+        return api.contextMenu.show(items, position, source);
+      const current: ConversationPane = routeDraftIdForRows
+        ? { ...routeThreadRef, draftId: routeDraftIdForRows }
+        : routeThreadRef;
+      const activeLayout = () =>
+        useConversationGroups
+          .getState()
+          .groups.find((g) => g.groups.flat().some((p) => scopedThreadKey(p) === routeThreadKey)) ??
+        null;
+      const layout = activeLayout();
+      const placements = gridMenuPlacements(layout);
+      const selected = await api.contextMenu.show<string>(
+        [
+          ...placements.map((p) => ({
+            id: p.id,
+            label: p.label,
+            iconImage: gridPlacementIcon(layout, p) ?? "",
+          })),
+          ...items,
+        ],
+        position,
+        source,
+      );
+      const placement = placements.find((p) => p.id === selected);
+      if (!placement) return selected as T | null;
+      if (
+        layout === activeLayout() &&
+        !useConversationGroups
+          .getState()
+          .groups.some((g) => g.groups.flat().some((p) => scopedThreadKey(p) === key))
+      ) {
+        useConversationGroups
+          .getState()
+          .save(layout?.id, insertGridPane(layout, current, pane, placement));
+      }
+      return null;
+    }
+    const choice = await api.contextMenu.show<T | "detach-grid-thread" | "disband-grid">(
+      [
+        { id: "detach-grid-thread", label: gt`Ungroup thread` },
+        { id: "disband-grid", label: gt`Disband group` },
+        ...items,
+      ],
+      position,
+      source,
+    );
+    if (choice !== "detach-grid-thread" && choice !== "disband-grid") return choice as T | null;
+    const state = useConversationGroups.getState();
+    const current = state.groups.find(
+      (g) => g.id === group.id && g.groups.flat().some((p) => scopedThreadKey(p) === key),
+    );
+    if (current)
+      state.save(
+        current.id,
+        choice === "disband-grid" ? null : withoutMembers(current, new Set([key])),
+      );
+    return null;
+  }
+
   const handleDraftContextMenu = useStableCallback(
     (draftId: DraftId, position: { x: number; y: number }, source: ContextMenuSource) => {
       void (async () => {
@@ -3028,7 +3195,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           session.worktreePath ??
           projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          showThreadGridActions(
+            api,
+            { environmentId: session.environmentId, threadId: session.threadId, draftId },
             buildDraftActionMenuItems({
               hasPath: Boolean(workspacePath),
               hasBranch: Boolean(session.branch),
@@ -3080,6 +3249,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (
           !fromSearch &&
           selectionState.hasSelection() &&
+          (selectionState.selectedThreadKeys.size > 1 || !groupedKeys.has(threadKey)) &&
           selectionState.selectedThreadKeys.has(threadKey)
         ) {
           await handleMultiSelectContextMenu(position, source);
@@ -3117,7 +3287,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) ?? null;
         const groups = joinableGroups([thread]);
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          showThreadGridActions(
+            api,
+            threadRef,
             buildThreadActionMenuItems({
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
@@ -3982,9 +4154,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
+                          localGridMember={groupedKeys.has(threadKey)}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
-                            !draggableThreadKeys.has(threadKey) ||
+                            (!groupedKeys.has(threadKey) && !draggableThreadKeys.has(threadKey)) ||
                             optimisticDrop !== null
                           }
                           thread={thread}
@@ -4001,6 +4174,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           activeGroup={outline?.active}
                           layout={outline?.differences.layout ?? rowLayout}
                           navigationParent={
+                            gridParentByKey.get(threadKey) ??
                             outline?.id ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -4087,10 +4261,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
-                    const items: ReactNode[] = [
+                    const renderDrafts = (
+                      ids: readonly DraftId[],
+                      key: string,
+                      dragKey?: string,
+                    ) => (
                       <SidebarDraftBlock
-                        key="draft-sessions"
-                        draftIds={draftIds}
+                        key={key}
+                        {...(dragKey
+                          ? { dragKey, navigationParent: gridParentByKey.get(dragKey) }
+                          : {})}
+                        draftIds={ids}
                         routeDraftComposer={routeDraftComposer}
                         terminalLabels={draftTerminalLabels}
                         jumpLabelByDraftId={draftJumpLabelById}
@@ -4101,8 +4282,76 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         layout={rowLayout}
                         onNavigateToDraft={navigateToDraft}
                         onDraftContextMenu={handleDraftContextMenu}
-                      />,
+                      />
+                    );
+                    const gridDraftIds = new Set(
+                      conversationGroups.flatMap((group) =>
+                        group.groups.flat().flatMap((pane) => (pane.draftId ? [pane.draftId] : [])),
+                      ),
+                    );
+                    const items: ReactNode[] = [
+                      renderDrafts(
+                        draftIds.filter((id) => !gridDraftIds.has(id)),
+                        "draft-sessions",
+                      ),
                     ];
+                    const gridThreads = new Map(
+                      searchableThreads
+                        .filter((thread) => groupedKeys.has(threadShellKey(thread)))
+                        .map((thread) => [threadShellKey(thread), thread]),
+                    );
+                    if (dragState && groupedKeys.has(dragState.activeKey))
+                      items.unshift(
+                        <li
+                          key="detach"
+                          ref={detachTarget}
+                          className="sticky top-0 z-40 mx-1 rounded border border-dashed border-primary bg-sidebar px-2 py-2 text-center text-xs text-sidebar-foreground"
+                        >{gt`Make standalone`}</li>,
+                      );
+                    for (const group of conversationGroups) {
+                      const members = group.groups.flat().flatMap((pane): ReactNode[] => {
+                        const key = scopedThreadKey(pane);
+                        const thread = gridThreads.get(key);
+                        if (thread)
+                          return [renderThreadRow(thread, sectionByThreadKey.get(key) ?? "active")];
+                        if (pane.draftId && draftIds.includes(pane.draftId))
+                          return [renderDrafts([pane.draftId], pane.draftId, key)];
+                        return [];
+                      });
+                      if (members.length)
+                        items.push(
+                          <li
+                            key={`grid-heading:${group.id}`}
+                            data-conversation-group={group.id}
+                            className="list-none"
+                          >
+                            <ConversationGroupHeading
+                              group={group}
+                              onOpen={() => {
+                                const pane = group.groups
+                                  .flat()
+                                  .find(
+                                    (p) =>
+                                      gridThreads.has(scopedThreadKey(p)) ||
+                                      (p.draftId && draftIds.includes(p.draftId)),
+                                  );
+                                if (!pane) return;
+                                if (pane.draftId && draftIds.includes(pane.draftId))
+                                  navigateToDraft(pane.draftId);
+                                else void navigateToThread(pane);
+                              }}
+                            />
+                            <ul
+                              hidden={group.collapsed}
+                              id={`grid-members-${group.id}`}
+                              aria-label={group.name}
+                              className="ml-2 border-l border-sidebar-border pl-1"
+                            >
+                              {members}
+                            </ul>
+                          </li>,
+                        );
+                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -4191,7 +4440,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (!item.hidden)
+                        if (!item.hidden && !groupedKeys.has(item.key))
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
@@ -4211,7 +4460,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                            if (outsideGrid(thread))
+                              items.push(renderThreadRow(thread, "active", folderRow));
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(

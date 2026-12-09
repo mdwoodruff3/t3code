@@ -1,16 +1,19 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 
+import { useComposerDraftStore } from "../composerDraftStore";
+import { ConversationGrid } from "../components/chat/ConversationGrid";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
+  const navigate = useNavigate();
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   return (
     <>
@@ -18,7 +21,21 @@ function ChatRouteLayout() {
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
+        <ConversationGrid
+          target={shownTarget}
+          background={modalOpen}
+          onShowThread={(thread) => {
+            const draft =
+              thread.draftId && useComposerDraftStore.getState().getDraftSession(thread.draftId);
+            return void navigate(
+              thread.draftId && draft && !draft.promotedTo
+                ? { to: "/draft/$draftId", params: { draftId: thread.draftId } }
+                : { to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) },
+            );
+          }}
+        >
+          <ThreadRouteView target={shownTarget} background={modalOpen} />
+        </ConversationGrid>
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (

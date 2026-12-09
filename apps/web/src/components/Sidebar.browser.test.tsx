@@ -1,3 +1,5 @@
+import { ensureLocalApi } from "../localApi";
+import { useConversationGroups } from "./chat/conversationGroups";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -227,6 +229,110 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+it("restores named grids from the sidebar and detaches a conversation with a pointer drag", async () => {
+  const initial = useConversationGroups.getState();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useConversationGroups.setState(initial, true));
+  const web = project("web");
+  const threads = Array.from({ length: 5 }, (_, i) => threadShell(web.id, i));
+  const refs = threads.map((t) => scopeThreadRef(t.environmentId, t.id));
+  const id = initial.save(undefined, { columns: true, groups: [[refs[0]!, refs[1]!], [refs[2]!]] });
+  initial.save(undefined, { columns: false, groups: [[refs[3]!], [refs[4]!]] });
+  vi.mocked(useProjects).mockReturnValue([web]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: refs[4]! });
+  await using screen = await render(
+    <>
+      <style>{appCss}</style>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </>,
+    { router: "/local/thread-4" },
+  );
+  const name = `Group ${id}`;
+  await screen.getByRole("button", { name: `Rename ${name}` }).click();
+  const input = screen.getByRole("textbox", { name: "Group name" });
+  await input.fill("Weekend work");
+  await userEvent.keyboard("{Enter}");
+  const list = screen.getByRole("list", { name: "Weekend work" });
+  await expect.element(list.getByText("Thread 1").first()).toBeVisible();
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await screen.getByRole("button", { name: "Weekend work", exact: true }).click();
+  const heading = screen.getByRole("button", { name: "Weekend work", exact: true });
+  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect.element(list).not.toBeInTheDocument();
+  expect(navigate).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Open grid Weekend work" }).click();
+  await heading.click();
+  await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+  expect(navigate).toHaveBeenLastCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ threadId: refs[0]!.threadId }) }),
+  );
+  const row = list.getByText("Thread 1").first().element();
+  const rect = row.getBoundingClientRect();
+  const pointer = (type: string, x: number, y: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerType: "mouse",
+      pointerId: 1,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+  await act(() => void row.dispatchEvent(pointer("pointerdown", rect.left + 1, rect.top + 1)));
+  await act(
+    () => void document.dispatchEvent(pointer("pointermove", rect.left + 2, rect.top + 16)),
+  );
+  const drop = screen.getByText("Make standalone");
+  await expect.element(drop).toBeVisible();
+  const bounds = drop.element().getBoundingClientRect();
+  await act(
+    () =>
+      void document.dispatchEvent(
+        pointer("pointerup", bounds.left + bounds.width / 2, bounds.top + bounds.height / 2),
+      ),
+  );
+  expect(
+    useConversationGroups
+      .getState()
+      .groups.find((g) => g.id === id)
+      ?.groups.flat(),
+  ).toEqual([refs[0], refs[2]]);
+  expect(useConversationGroups.getState().groups).toHaveLength(2);
+  expect(navigate).toHaveBeenLastCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ threadId: refs[1]!.threadId }) }),
+  );
+  const show = vi.spyOn(ensureLocalApi().contextMenu, "show");
+  const rightClick = async (element: Element) =>
+    act(
+      () =>
+        void element.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: 30,
+            clientY: 30,
+          }),
+        ),
+    );
+  show.mockResolvedValueOnce("detach-grid-thread");
+  await rightClick(list.getByText("Thread 0").first().element());
+  await vi.waitFor(() => expect(useConversationGroups.getState().groups).toHaveLength(1));
+  expect(show.mock.calls.at(-1)?.[0]).toEqual(
+    expect.arrayContaining([expect.objectContaining({ label: "Ungroup thread" })]),
+  );
+  const other = useConversationGroups.getState().groups[0]!;
+  show.mockResolvedValueOnce("disband-grid");
+  await rightClick(screen.getByRole("button", { name: other.name, exact: true }).element());
+  await vi.waitFor(() => expect(useConversationGroups.getState().groups).toHaveLength(0));
+  for (let i = 0; i < 5; i++)
+    await expect.element(screen.getByText(`Thread ${i}`).first()).toBeVisible();
+});
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {

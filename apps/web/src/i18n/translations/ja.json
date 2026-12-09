@@ -22066,5 +22066,21 @@
   "cae9a2562d292fb2": "T3 Connect からサインアウトするか、アカウントを切り替えると削除されます。",
   "d26940b4c84bc412": "直接ペアリングできませんでした",
   "cf60d69dc03bf548": "ペアリング中にこのルートが変更または削除されました。",
-  "7fb949a3145125c8": "ペアリング中…"
+  "7fb949a3145125c8": "ペアリング中…",
+  "b0ff68706ff631bc": "Open selected threads in a grid",
+  "a3f04fb5bce18e24": "Ungroup thread",
+  "781c133d817434e9": "Disband group",
+  "33429b57683e8a27": "Make standalone",
+  "d434b91731b1350a": "Open conversation here",
+  "c662b3cfe97094fa": "Close pane",
+  "562645d6b9de2be7": "Open on left",
+  "a6f0ad3aa34d324d": "Open on right",
+  "2fc2826561a9171c": "Open on top",
+  "aa6331fc97d2d46c": "Open on bottom",
+  "819013406ec71d54": "Open in top left",
+  "fc00aa3325673b67": "Open in top right",
+  "c05d0d7868a33e58": "Open in bottom left",
+  "702b3a0ffb88b3c3": "Open in bottom right",
+  "f728469f0fe33522": ["Open grid ", ["name"]],
+  "5c68e3dc90dc1e5d": "Open grid"
 }

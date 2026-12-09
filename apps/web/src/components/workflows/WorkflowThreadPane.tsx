@@ -2,6 +2,7 @@ import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
@@ -50,10 +51,18 @@ export default function WorkflowThreadPane({
     });
     return <LinkedThread key={surface.id} panelRef={null} surface={surface} visible />;
   }
-  return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
+  return <ConnectedThreadPane threadRef={threadRef} />;
 }
 
-function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ConnectedThreadPane({
+  threadRef,
+  fullWorkspace = false,
+  draftId,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly fullWorkspace?: boolean;
+  readonly draftId?: DraftId;
+}) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
@@ -65,7 +74,9 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
-  return shell === null ? (
+  const draft = useComposerDraftStore((state) => (draftId ? state.getDraftSession(draftId) : null));
+  const activeDraft = draftId && draft && !draft.promotedTo ? draftId : null;
+  return shell === null && !activeDraft ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
     </p>
@@ -77,8 +88,9 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
           <ChatView
             environmentId={threadRef.environmentId}
             threadId={threadRef.threadId}
-            routeKind="server"
-            embedded={panel}
+            {...(activeDraft
+              ? { routeKind: "draft" as const, draftId: activeDraft }
+              : { routeKind: "server" as const, ...(fullWorkspace ? {} : { embedded: panel }) })}
           />
         </ComposerHandleContext>
       </BackgroundThreadContext>
