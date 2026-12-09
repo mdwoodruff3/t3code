@@ -562,13 +562,13 @@ describe("sidebar thread card layout", () => {
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [64, 64, 64, 64, 64] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 64, 64, 64, 64],
     },
     {
       name: "title beside the project icon",
@@ -577,7 +577,7 @@ describe("sidebar thread card layout", () => {
         middle: ["projectName"],
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       name: "everything on one line",
@@ -617,7 +617,7 @@ describe("sidebar thread card layout", () => {
       layout: {
         top: ["projectIcon", "title", "time"],
         middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
+        bottom: ["branch", "spacer", "subagents", "pullRequest", "agents"],
         hidden: ["projectName", "terminals", "issues"],
         keep: ["middle", "bottom"],
       },
@@ -666,17 +666,17 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
+      // Under Fit, a long title or one crowded by badges can wrap beyond the height hint.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      heights: [64, 84, 84, 64, 64],
+      reserved: [64, 64, 64, 64, 64],
     },
     {
       // Same height reserves the second line on every card.
       name: "title wrapping, same height",
       layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
+      heights: [84, 84, 84, 84, 84],
     },
     {
       // On the top line hover controls narrow the title, so it reserves both lines to not jump.
@@ -684,7 +684,15 @@ describe("sidebar thread card layout", () => {
       layout: {
         top: ["projectIcon", "title:wrap", "time"],
         middle: [],
-        bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
+        bottom: [
+          "environment:wide",
+          "spacer",
+          "terminals",
+          "subagents",
+          "pullRequest",
+          "issues",
+          "agents",
+        ],
         hidden: ["projectName"],
       },
       heights: [78, 78, 78, 78, 78],
@@ -698,7 +706,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -734,15 +742,15 @@ describe("sidebar thread card layout", () => {
       layout: {
         top: ["projectIcon", "projectName", "spacer", "time"],
         middle: [],
-        bottom: ["title", "branch", "pullRequest", "issues", "agents"],
+        bottom: ["title", "branch", "terminals", "subagents", "pullRequest", "issues", "agents"],
       },
       heights: [62, 62, 62, 62, 62],
     },
-    // Threads on two machines show the environment; the long thread lives on the second one.
+    // The long thread lives on the second machine in the two-environment cases.
     {
       name: "two environments, default layout",
       layout: {},
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 64, 64, 64, 64],
       environments: 2,
     },
     {
@@ -760,7 +768,7 @@ describe("sidebar thread card layout", () => {
       layout: {
         top: ["projectIcon", "title", "environment:wide", "spacer", "time"],
         middle: [],
-        bottom: ["branch", "spacer", "pullRequest", "agents"],
+        bottom: ["branch", "spacer", "terminals", "subagents", "pullRequest", "issues", "agents"],
       },
       heights: [40, 58, 58, 58, 58],
       environments: 2,
@@ -958,7 +966,7 @@ describe("sidebar thread card layout", () => {
           timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
         );
       }
-      // The environment shows wherever the layout places it, as on main, even with one machine.
+      // A layout can show the environment with any number of connected machines.
       const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
